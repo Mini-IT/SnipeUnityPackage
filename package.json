@@ -1,11 +1,11 @@
 {
   "name": "com.miniit.snipe.client",
-  "version": "9.3.0",
+  "version": "9.3.1",
   "dependencies": {
     "com.miniit.fastjson": "1.0.0",
     "com.miniit.logger": "2.0.0",
     "com.miniit.framework.streamingassetsreader": "1.0.0",
-    "com.miniit.framework.utilities": "1.1.0",
+    "com.miniit.framework.utilities": "1.5.0",
     "com.miniit.sharedprefs": "1.0.0",
     "com.cysharp.unitask": "2.3.0",
     "com.miniit.altertask": "1.1.0"

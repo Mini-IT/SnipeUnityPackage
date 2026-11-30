@@ -23,6 +23,18 @@ namespace MiniIT
 			{
 				return (T)value;
 			}
+			else if (value is ICollection items && resultType.IsArray && resultType.GetArrayRank() == 1)
+			{
+				Type elementType = resultType.GetElementType();
+				Array array = Array.CreateInstance(elementType, items.Count);
+				int index = 0;
+				foreach (object item in items)
+				{
+					array.SetValue(elementType.IsInstanceOfType(item) ? item :
+						System.Convert.ChangeType(item, elementType, CultureInfo.InvariantCulture), index++);
+				}
+				return (T)(object)array;
+			}
 			else if (value is ICollection collection && typeof(IList).IsAssignableFrom(resultType))
 			{
 				return ConvertToList<T>(collection);

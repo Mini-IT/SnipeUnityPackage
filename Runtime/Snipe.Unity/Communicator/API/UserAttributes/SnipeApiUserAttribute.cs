@@ -121,6 +121,7 @@ namespace MiniIT.Snipe.Api
 
 		protected TAttrValue _value;
 		protected bool _initialized;
+		private protected ListContentHash? _contentHash;
 
 		protected PendingChange _pendingChange;
 		protected SetCallback _pendingSetCallback;
@@ -145,13 +146,20 @@ namespace MiniIT.Snipe.Api
 		{
 			bool wasInitialized = _initialized;
 			var oldValue = _value;
+			var oldHash = _contentHash;
 
 			SetValueWithoutEvent(val, callback);
 
 			// NOTE:
 			// - _pendingChange is used only for ValueChanged event semantics and is cleared by RaisePendingValueChangedEvent().
 			// - sending to server should be based on actual explicit set intent/value change (and also allow first explicit set).
-			bool shouldSendRequest = !wasInitialized || !AreEqual(oldValue, _value);
+			bool shouldSendRequest = !wasInitialized || !UserAttributeValueSnapshot.AreEqual(oldValue, oldHash, _value, _contentHash);
+
+			if (shouldSendRequest && val is IList)
+			{
+				AddSetRequest(UserAttributeValueSnapshot.CopyForRequest(val), callback);
+				shouldSendRequest = false;
+			}
 
 			RaisePendingValueChangedEvent();
 
@@ -188,16 +196,16 @@ namespace MiniIT.Snipe.Api
 
 		internal override void RaisePendingValueChangedEvent()
 		{
-			_pendingSetCallback?.Invoke("ok", _key, _value);
+			var callback = _pendingSetCallback;
+			var change = _pendingChange;
 			_pendingSetCallback = null;
-
-			if (_pendingChange == null)
-			{
-				return;
-			}
-
-			RaiseValueChangedEvent(_pendingChange._oldValue, _pendingChange._newValue);
 			_pendingChange = null;
+
+			callback?.Invoke("ok", _key, _value);
+			if (change != null)
+			{
+				RaiseValueChangedEvent(change._oldValue, change._newValue);
+			}
 		}
 
 		protected void RaiseValueChangedEvent(TAttrValue oldValue, TAttrValue newValue)
@@ -227,14 +235,20 @@ namespace MiniIT.Snipe.Api
 
 		protected override void SetValueWithoutEvent(TAttrValue val, SetCallback callback = null)
 		{
-			if (AreEqual(val, _value))
+			var hash = ListContentHash.Calculate(val);
+			if (UserAttributeValueSnapshot.AreEqual(val, hash, _value, _contentHash))
 			{
+				if (_contentHash.HasValue && hash.HasValue)
+				{
+					_value = val;
+				}
 				_pendingSetCallback = callback;
 			}
 			else
 			{
 				TAttrValue oldValue = _value;
 				_value = val;
+				_contentHash = hash;
 
 				_pendingSetCallback = null;
 
