@@ -1,3 +1,4 @@
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Threading;
@@ -21,7 +22,7 @@ namespace MiniIT.Snipe.Tables
 
 		public BuiltInTablesListService(ILogger logger)
 		{
-			_logger = logger ?? throw new System.ArgumentNullException(nameof(logger));
+			_logger = logger ?? throw new ArgumentNullException(nameof(logger));
 		}
 
 		public async UniTask InitializeAsync(CancellationToken cancellationToken = default)
@@ -42,7 +43,7 @@ namespace MiniIT.Snipe.Tables
 
 			foreach (var item in _items)
 			{
-				if (item.name == name)
+				if (string.Equals(item.name, name, StringComparison.OrdinalIgnoreCase))
 				{
 					version = item.version;
 					return true;

@@ -23,7 +23,10 @@ namespace MiniIT.Snipe.Tables
 		{
 			_logger.LogTrace("ReadFromStramingAssets - {tableName}", tableName);
 
-			string filePath = GetFilePath(tableName, version);
+			if (!TryGetFilePath(tableName, version, out string filePath))
+			{
+				return false;
+			}
 
 			byte[] data = await StreamingAssetsReader.ReadBytesAsync(filePath, cancellationToken);
 
@@ -61,18 +64,28 @@ namespace MiniIT.Snipe.Tables
 			return loaded;
 		}
 
-		private string GetFilePath(string tableName, long version)
+		private bool TryGetFilePath(string tableName, long version, out string filePath)
 		{
-			// NOTE: There is a bug - only lowercase works
-			// (https://issuetracker.unity3d.com/issues/android-loading-assets-from-assetbundles-takes-significantly-more-time-when-the-project-is-built-as-an-aab)
-			tableName = tableName.ToLowerInvariant();
-
-			if (version <= 0)
+			filePath = null;
+			if (_builtInTablesListService.Items != null && _builtInTablesListService.Items.Count > 0)
 			{
-				_builtInTablesListService.TryGetTableVersion(tableName, out version);
+				if (!_builtInTablesListService.TryGetTableVersion(tableName, out long builtInVersion) ||
+					(version > 0 && version != builtInVersion))
+				{
+					return false;
+				}
+
+				version = builtInVersion;
+			}
+			else if (version <= 0)
+			{
+				return false;
 			}
 
-			return $"{version}_{tableName}.jsongz";
+			// NOTE: There is a bug - only lowercase works
+			// (https://issuetracker.unity3d.com/issues/android-loading-assets-from-assetbundles-takes-significantly-more-time-when-the-project-is-built-as-an-aab)
+			filePath = $"{version}_{tableName.ToLowerInvariant()}.jsongz";
+			return true;
 		}
 	}
 }
