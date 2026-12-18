@@ -17,7 +17,9 @@ namespace MiniIT.Snipe.Api
 
 		public Dictionary<int, LogicGraph> Graphs { get; } = new Dictionary<int, LogicGraph>();
 
-		private List<GraphUpdatedDelegate> _graphGetCallbacks;
+		private GraphUpdatedDelegate _graphGetCallbacks;
+		private bool _graphGetRequested;
+		private bool _graphGetCompleted;
 
 		private readonly LogicGraphParser _graphParser;
 		private readonly ILogger _logger;
@@ -35,6 +37,10 @@ namespace MiniIT.Snipe.Api
 
 			_graphParser = new LogicGraphParser(table);
 			_logger = services.LoggerFactory.CreateLogger<GraphLogicManager>();
+
+			communicator.ConnectionDisrupted += ResetSession;
+			communicator.ConnectionClosed += ResetSession;
+			RequestGraphGet();
 		}
 
 		~GraphLogicManager()
@@ -44,7 +50,12 @@ namespace MiniIT.Snipe.Api
 
 		public override void Dispose()
 		{
-			Graphs.Clear();
+			if (_snipeCommunicator != null)
+			{
+				_snipeCommunicator.ConnectionDisrupted -= ResetSession;
+				_snipeCommunicator.ConnectionClosed -= ResetSession;
+			}
+			ResetSession();
 
 			base.Dispose();
 
@@ -53,14 +64,45 @@ namespace MiniIT.Snipe.Api
 
 		public void RequestGraphGet(GraphUpdatedDelegate callback = null)
 		{
-			if (callback != null)
+			if (_snipeCommunicator == null)
 			{
-				_graphGetCallbacks ??= new List<GraphUpdatedDelegate>();
-				_graphGetCallbacks.Add(callback);
+				return;
+			}
+
+			if (_graphGetCompleted)
+			{
+				callback?.Invoke(Graphs);
+				return;
+			}
+
+			_graphGetCallbacks += callback;
+			if (!_graphGetRequested && _snipeCommunicator.LoggedIn)
+			{
+				ProcessMessage(SnipeMessageTypes.USER_LOGIN, SnipeErrorCodes.OK, null, RequestInitialGraphGet);
+			}
+		}
+
+		private void RequestInitialGraphGet(string errorCode, IDictionary<string, object> data)
+		{
+			if (_graphGetRequested || _snipeCommunicator?.LoggedIn != true)
+			{
+				return;
 			}
 
 			var request = _requestFactory.Invoke("graph.get");
-			request?.Request();
+			if (request != null)
+			{
+				_graphGetRequested = true;
+				request.Request();
+			}
+		}
+
+		private void ResetSession()
+		{
+			_graphGetRequested = false;
+			_graphGetCompleted = false;
+			_graphGetCallbacks = null;
+			Graphs.Clear();
 		}
 
 		public bool TryGetGraphAndVar(int graphID, string varName, out LogicGraph graph, out object graphVar)
@@ -72,7 +114,7 @@ namespace MiniIT.Snipe.Api
 				return false;
 			}
 
-			if (!graph.State.Vars.TryGetValue(varName, out object boxedValue))
+			if (graph.State.Vars == null || !graph.State.Vars.TryGetValue(varName, out object boxedValue))
 			{
 				graphVar = null;
 				return false;
@@ -84,19 +126,6 @@ namespace MiniIT.Snipe.Api
 
 		public void SetGraphVar(int graphID, string name, object value)
 		{
-			if (!TryGetGraphAndVar(graphID, name, out LogicGraph graph, out object currentValue))
-			{
-				_logger.LogError($"Graph with ID {graphID} has no variable named {name}");
-				return;
-			}
-
-			if (currentValue.Equals(value))
-			{
-				return;
-			}
-
-			graph.State.Vars[name] = value;
-
 			var request = _requestFactory.Invoke("graph.set",
 				new Dictionary<string, object>()
 				{
@@ -109,15 +138,6 @@ namespace MiniIT.Snipe.Api
 
 		public void ChangeGraphVar(int graphID, string name, int delta)
 		{
-			if (!TryGetGraphAndVar(graphID, name, out LogicGraph graph, out object boxedValue))
-			{
-				_logger.LogError($"Graph with ID {graphID} has no variable named {name}");
-				return;
-			}
-
-			int currentValue = Convert.ToInt32(boxedValue);
-			graph.State.Vars[name] = currentValue + delta;
-
 			var request = _requestFactory.Invoke("graph.change",
 				new Dictionary<string, object>()
 				{
@@ -132,22 +152,32 @@ namespace MiniIT.Snipe.Api
 		{
 			switch (messageType)
 			{
-				case "graph.get":
-					OnGraphGet(errorCode, data);
-
-					if (_graphGetCallbacks != null)
+				case SnipeMessageTypes.USER_LOGIN:
+					if (errorCode == SnipeErrorCodes.OK || errorCode == SnipeErrorCodes.ALREADY_LOGGED_IN)
 					{
-						foreach (var cb in _graphGetCallbacks)
-						{
-							cb?.Invoke(Graphs);
-						}
-						_graphGetCallbacks.Clear();
+						RequestGraphGet();
 					}
 					break;
 
-				case "graph.set":
-				case "graph.change":
-					RequestGraphGet();
+				case "graph.get":
+					if (_graphGetRequested && !_graphGetCompleted)
+					{
+						_graphGetCompleted = true;
+						var callbacks = _graphGetCallbacks;
+						_graphGetCallbacks = null;
+						if (errorCode == SnipeErrorCodes.OK)
+						{
+							UpdateGraphs(data, shortState: false);
+						}
+						callbacks?.Invoke(Graphs);
+					}
+					break;
+
+				case "graph.short":
+					if (_graphGetRequested && (string.IsNullOrEmpty(errorCode) || errorCode == SnipeErrorCodes.OK))
+					{
+						UpdateGraphs(data, shortState: true);
+					}
 					break;
 
 				case "graph.aborted":
@@ -164,23 +194,21 @@ namespace MiniIT.Snipe.Api
 			}
 		}
 
-		private void OnGraphGet(string errorCode, IDictionary<string, object> responseData)
+		private void UpdateGraphs(IDictionary<string, object> data, bool shortState)
 		{
-			if (responseData == null || errorCode != "ok")
+			if (data == null || !data.TryGetValue("list", out var list) || list is not IList graphsList)
 			{
 				return;
 			}
 
-			if (!responseData.TryGetValue("list", out var list) || list is not IList graphsList)
+			if (!shortState)
 			{
-				return;
+				Graphs.Clear();
 			}
-
-			Graphs.Clear();
 
 			foreach (var item in graphsList)
 			{
-				if (item is IDictionary<string, object> so && _graphParser.TryParse(so, out var graph))
+				if (item is IDictionary<string, object> graphData && _graphParser.TryParse(graphData, shortState, out var graph))
 				{
 					Graphs[graph.ID] = graph;
 				}
@@ -191,7 +219,7 @@ namespace MiniIT.Snipe.Api
 
 		private void ProcessGraphEnded(string errorCode, IDictionary<string, object> data, Action<LogicGraph> callback)
 		{
-			if (data == null || errorCode != "ok")
+			if (data == null || (!string.IsNullOrEmpty(errorCode) && errorCode != SnipeErrorCodes.OK))
 			{
 				return;
 			}
@@ -200,8 +228,6 @@ namespace MiniIT.Snipe.Api
 			{
 				callback?.Invoke(graph);
 			}
-
-			RequestGraphGet();
 		}
 	}
 }

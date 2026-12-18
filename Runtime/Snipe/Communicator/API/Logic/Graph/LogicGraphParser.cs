@@ -11,31 +11,47 @@ namespace MiniIT.Snipe.Api
 			_table = table;
 		}
 
-		public bool TryParse(IDictionary<string, object> data, out LogicGraph graph)
+		public bool TryParse(IDictionary<string, object> data, bool shortState, out LogicGraph graph)
 		{
 			int id = data.SafeGetValue<int>("id");
 
-			if (_table.TryGetValue(id, out var tableItem))
+			if (!_table.TryGetValue(id, out var tableItem))
 			{
-				data.TryGetValue("state", out IDictionary<string, object> stateData);
-				TryParseGraphStete(stateData, out LogicGraphState graphState);
-				graph = new LogicGraph(id, tableItem, graphState);
-				return true;
-			}
-
-			graph = default;
-			return false;
-		}
-
-		private bool TryParseGraphStete(IDictionary<string, object> data, out LogicGraphState state)
-		{
-			if (data == null)
-			{
-				state = default;
+				graph = default;
 				return false;
 			}
 
-			int nodeID = data.SafeGetValue<int>("id");
+			LogicGraphState graphState;
+			if (shortState)
+			{
+				if (!data.TryGetValue("nodeID", out int nodeID))
+				{
+					graph = default;
+					return false;
+				}
+				graphState = new LogicGraphState(nodeID, null, null);
+			}
+			else
+			{
+				data.TryGetValue("state", out IDictionary<string, object> stateData);
+				graphState = ParseGraphState(stateData);
+			}
+
+			graph = new LogicGraph(id, tableItem, graphState);
+			return true;
+		}
+
+		private static LogicGraphState ParseGraphState(IDictionary<string, object> data)
+		{
+			if (data == null)
+			{
+				return default;
+			}
+
+			if (!data.TryGetValue("nodeID", out int nodeID))
+			{
+				nodeID = data.SafeGetValue<int>("id");
+			}
 			string errorCode = data.SafeGetString("errorCode");
 			IDictionary<string, object> nodeVars = null;
 
@@ -44,8 +60,7 @@ namespace MiniIT.Snipe.Api
 				nodeVars = dataVars;
 			}
 
-			state = new LogicGraphState(nodeID, errorCode, nodeVars);
-			return true;
+			return new LogicGraphState(nodeID, errorCode, nodeVars);
 		}
 	}
 }
